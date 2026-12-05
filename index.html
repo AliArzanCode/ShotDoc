@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Screenshot → Document</title>
+<style>
+:root{--bg:#f7f6f3;--card:#fff;--ink:#1f1e1b;--mute:#6b6a64;--line:#e4e2dc;--acc:#c4501f;--accink:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161513;--card:#201f1c;--ink:#f1efe9;--mute:#9b988f;--line:#34322d;--acc:#e8703a;--accink:#16120e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161513;--card:#201f1c;--ink:#f1efe9;--mute:#9b988f;--line:#34322d;--acc:#e8703a;--accink:#16120e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 18px 48px}
+h1{font-size:26px;margin:0 0 4px}
+p.sub{color:var(--mute);margin:0 0 24px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:0 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:transparent;color:var(--ink);padding:10px 16px;border-radius:999px;font:inherit;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.btn{background:var(--acc);color:var(--accink);border:0;padding:13px 20px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.drop{margin-top:14px;border:2px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--mute)}
+.drop.over{border-color:var(--acc);color:var(--ink)}
+#status{min-height:22px;margin:12px 0 0;color:var(--mute);font-size:14px}
+#status.err{color:#c0392b}
+#preview{display:none}
+#preview img{max-width:100%;border-radius:8px;border:1px solid var(--line);display:block;margin-bottom:12px}
+label.file{cursor:pointer}
+input[type=file]{display:none}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.th{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--bg)}
+.th img{width:100%;height:90px;object-fit:cover;border-radius:6px;display:block}
+.th .n{font-size:12px;color:var(--mute);margin:6px 0}
+.th .acts{display:flex;gap:4px}
+.th button{flex:1;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:4px 0;cursor:pointer;font:inherit;font-size:13px}
+.th button:disabled{opacity:.35;cursor:default}
+.empty{color:var(--mute);margin:0 0 12px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Screenshot → Document</h1>
+  <p class="sub">Pick a format, capture as many screenshots as you need, then create one document.</p>
+
+  <div class="card">
+    <h2>1 · Output format</h2>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Capture (as many as you like)</h2>
+    <div class="row">
+      <button class="btn" id="cap">Capture screenshot</button>
+      <button class="btn ghost" id="stop" style="display:none">Stop sharing</button>
+      <label class="btn ghost file">Upload images<input type="file" id="file" accept="image/*" multiple></label>
+    </div>
+    <div class="drop" id="drop">Or paste (Ctrl/Cmd + V) screenshots, or drop images here</div>
+    <div id="status" role="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>3 · Your screenshots <span id="count"></span></h2>
+    <p class="empty" id="empty">Nothing yet. Each screenshot you capture is added here.</p>
+    <div class="thumbs" id="thumbs"></div>
+    <div class="row">
+      <button class="btn" id="make" disabled>Create document</button>
+      <button class="btn ghost" id="clear" disabled>Clear all</button>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js"></script>
+<script>
+const FORMATS=[["pdf","PDF"],["docx","Word (.docx)"],["pptx","PowerPoint (.pptx)"],["png","PNG"],["jpg","JPG"]];
+let fmt="pdf", items=[], downloads=null, stream=null, video=null, busy=false;
+const $=id=>document.getElementById(id);
+const status=(t,err)=>{const s=$("status");s.textContent=t;s.className=err?"err":""};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+const chips=$("chips");
+FORMATS.forEach(([k,label])=>{
+  const b=document.createElement("button");
+  b.className="chip";b.textContent=label;b.setAttribute("aria-pressed",k===fmt);
+  b.onclick=()=>{fmt=k;[...chips.children].forEach(c=>c.setAttribute("aria-pressed",c===b));};
+  chips.appendChild(b);
+});
+
+(async()=>{try{if(window.claude)downloads=await claude.use("downloads")}catch(e){downloads=null}})();
+function toBlob(c,type,q){return new Promise(r=>c.toBlob(r,type,q))}
+
+// ---------- list ----------
+function thumb(c){
+  const t=document.createElement("canvas");const r=300/c.width;t.width=300;t.height=Math.max(1,Math.round(c.height*r));
+  t.getContext("2d").drawImage(c,0,0,t.width,t.height);return t.toDataURL("image/jpeg",.7);
+}
+function render(){
+  const box=$("thumbs");box.textContent="";
+  items.forEach((c,i)=>{
+    const d=document.createElement("div");d.className="th";
+    const im=document.createElement("img");im.src=thumb(c);im.alt="Screenshot "+(i+1);
+    const n=document.createElement("div");n.className="n";n.textContent="Page "+(i+1);
+    const acts=document.createElement("div");acts.className="acts";
+    const mk=(txt,title,fn,dis)=>{const b=document.createElement("button");b.textContent=txt;b.title=title;b.disabled=!!dis;b.onclick=fn;acts.appendChild(b)};
+    mk("↑","Move earlier",()=>{[items[i-1],items[i]]=[items[i],items[i-1]];render()},i===0);
+    mk("↓","Move later",()=>{[items[i+1],items[i]]=[items[i],items[i+1]];render()},i===items.length-1);
+    mk("✂","Crop",async()=>{const r=await pickArea(c);if(r){items[i]=r;render()}});
+    mk("✕","Remove",()=>{items.splice(i,1);render()});
+    d.append(im,n,acts);box.appendChild(d);
+  });
+  $("count").textContent=items.length?"("+items.length+")":"";
+  $("empty").style.display=items.length?"none":"block";
+  $("make").disabled=!items.length;$("clear").disabled=!items.length;
+  $("make").textContent=items.length>1?"Create document from "+items.length+" screenshots":"Create document";
+}
+function addImageSrc(src){
+  return new Promise(res=>{
+    const img=new Image();
+    img.onload=()=>{const c=document.createElement("canvas");c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext("2d").drawImage(img,0,0);items.push(c);render();res(true)};
+    img.onerror=()=>{status("An image couldn't be read.",true);res(false)};
+    img.src=src;
+  });
+}
+async function addFiles(files){
+  const imgs=[...files].filter(f=>f&&f.type.startsWith("image/"));
+  if(!imgs.length){status("Please use image files.",true);return}
+  for(const f of imgs)await addImageSrc(URL.createObjectURL(f));
+  status(imgs.length+" image"+(imgs.length>1?"s":"")+" added.");
+}
+
+// ---------- build ----------
+async function saveBlob(blob,name){
+  if(downloads){await downloads.save({filename:name,data:blob});}
+  else{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+}
+async function asJpg(c){
+  const k=document.createElement("canvas");k.width=c.width;k.height=c.height;
+  const x=k.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,k.width,k.height);x.drawImage(c,0,0);
+  return toBlob(k,"image/jpeg",.92);
+}
+async function make(){
+  if(!items.length||busy)return;
+  busy=true;$("make").disabled=true;
+  const stamp=Date.now();
+  try{
+    status("Creating "+fmt.toUpperCase()+"…");
+    if(fmt==="png"||fmt==="jpg"){
+      for(let i=0;i<items.length;i++){
+        const blob=fmt==="png"?await toBlob(items[i],"image/png"):await asJpg(items[i]);
+        await saveBlob(blob,"screenshot-"+stamp+"-"+(i+1)+"."+fmt);
+        if(i<items.length-1)await wait(400);
+      }
+    }else if(fmt==="pdf"){
+      const {jsPDF}=window.jspdf;let doc;
+      items.forEach((c,i)=>{
+        const w=c.width,h=c.height,o=w>h?"l":"p";
+        if(i===0)doc=new jsPDF({orientation:o,unit:"px",format:[w,h],compress:true});else doc.addPage([w,h],o);
+        doc.addImage(c.toDataURL("image/jpeg",.92),"JPEG",0,0,w,h);
+      });
+      await saveBlob(doc.output("blob"),"screenshots-"+stamp+".pdf");
+    }else if(fmt==="docx"){
+      const {Document,Packer,Paragraph,ImageRun}=window.docx;
+      const kids=[];
+      for(let i=0;i<items.length;i++){
+        const c=items[i],s=Math.min(1,600/c.width);
+        const bytes=new Uint8Array(await (await toBlob(c,"image/png")).arrayBuffer());
+        kids.push(new Paragraph({pageBreakBefore:i>0,children:[new ImageRun({data:bytes,type:"png",transformation:{width:Math.round(c.width*s),height:Math.round(c.height*s)}})]}));
+      }
+      await saveBlob(await Packer.toBlob(new Document({sections:[{children:kids}]})),"screenshots-"+stamp+".docx");
+    }else if(fmt==="pptx"){
+      const p=new PptxGenJS();p.layout="LAYOUT_WIDE";const W=13.33,H=7.5;
+      items.forEach(c=>{
+        const sl=p.addSlide(),r=Math.min(W/c.width,H/c.height),iw=c.width*r,ih=c.height*r;
+        sl.addImage({data:c.toDataURL("image/png"),x:(W-iw)/2,y:(H-ih)/2,w:iw,h:ih});
+      });
+      await saveBlob(await p.write({outputType:"blob"}),"screenshots-"+stamp+".pptx");
+    }
+    status("Done. "+items.length+" screenshot"+(items.length>1?"s":"")+" saved as "+fmt.toUpperCase()+".");
+  }catch(e){
+    if(e&&e.code==="declined")status("Save cancelled. Click Create document when ready.");
+    else status("Couldn't create the file: "+((e&&e.message)||e),true);
+  }
+  busy=false;$("make").disabled=!items.length;
+}
+
+// ---------- area picker (crop) ----------
+function pickArea(frame){
+  return new Promise(resolve=>{
+    const ov=document.createElement("div");
+    ov.style.cssText="position:fixed;inset:0;z-index:99999;background:#000;cursor:crosshair;touch-action:none;user-select:none";
+    const cv=document.createElement("canvas");cv.width=frame.width;cv.height=frame.height;
+    cv.getContext("2d").drawImage(frame,0,0);
+    const sc=Math.min(innerWidth/frame.width,innerHeight/frame.height);
+    const dw=frame.width*sc,dh=frame.height*sc,ox=(innerWidth-dw)/2,oy=(innerHeight-dh)/2;
+    cv.style.cssText=`position:absolute;left:${ox}px;top:${oy}px;width:${dw}px;height:${dh}px`;
+    const box=document.createElement("div");
+    box.style.cssText="position:absolute;border:2px solid #4da3ff;display:none;pointer-events:none;box-shadow:0 0 0 9999px rgba(0,0,0,.45)";
+    const tip=document.createElement("div");
+    tip.textContent="Drag to select an area · Esc to cancel · click without dragging to keep the whole image";
+    tip.style.cssText="position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:8px 14px;border-radius:8px;font:14px system-ui;pointer-events:none;text-align:center;max-width:90%";
+    ov.append(cv,box,tip);document.body.appendChild(ov);
+    let sx,sy,drag=false;
+    const done=r=>{ov.remove();removeEventListener("keydown",key);resolve(r)};
+    const key=e=>{if(e.key==="Escape")done(null)};
+    addEventListener("keydown",key);
+    ov.onpointerdown=e=>{drag=true;sx=e.clientX;sy=e.clientY;box.style.display="block";ov.setPointerCapture(e.pointerId)};
+    ov.onpointermove=e=>{
+      if(!drag)return;
+      Object.assign(box.style,{left:Math.min(sx,e.clientX)+"px",top:Math.min(sy,e.clientY)+"px",width:Math.abs(e.clientX-sx)+"px",height:Math.abs(e.clientY-sy)+"px"});
+    };
+    ov.onpointerup=e=>{
+      drag=false;
+      const x=Math.min(sx,e.clientX),y=Math.min(sy,e.clientY),w=Math.abs(e.clientX-sx),h=Math.abs(e.clientY-sy);
+      if(w<8||h<8){done(null);return}
+      const cx=Math.max(0,(x-ox)/sc),cy=Math.max(0,(y-oy)/sc);
+      const cw=Math.min(frame.width-cx,w/sc),ch=Math.min(frame.height-cy,h/sc);
+      const out=document.createElement("canvas");out.width=Math.round(cw);out.height=Math.round(ch);
+      out.getContext("2d").drawImage(cv,cx,cy,cw,ch,0,0,out.width,out.height);
+      done(out);
+    };
+  });
+}
+
+// ---------- screen capture (stays shared between captures) ----------
+function stopShare(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=null;video=null;$("stop").style.display="none";$("cap").textContent="Capture screenshot";
+}
+async function startShare(){
+  stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+  video=document.createElement("video");video.srcObject=stream;video.muted=true;
+  await video.play();
+  stream.getVideoTracks()[0].onended=()=>{stopShare();status("Sharing stopped.")};
+  $("stop").style.display="";$("cap").textContent="Capture next screenshot";
+}
+$("cap").onclick=async()=>{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
+    status("Screen capture isn't supported here. Paste or upload screenshots instead.",true);return}
+  if(busy)return;busy=true;
+  try{
+    if(!stream){status("Choose the screen or window to capture…");await startShare()}
+    for(let n=3;n>0;n--){status("Capturing in "+n+"… switch to what you want to capture.");await wait(1000)}
+    const c=document.createElement("canvas");c.width=video.videoWidth;c.height=video.videoHeight;
+    c.getContext("2d").drawImage(video,0,0);
+    items.push(c);render();
+    status("Screenshot "+items.length+" added. Capture another, crop with ✂, or create your document.");
+  }catch(e){
+    stopShare();
+    status("Screen capture was blocked or cancelled. You can paste or upload screenshots instead.",true);
+  }
+  busy=false;
+};
+$("stop").onclick=()=>{stopShare();status("Sharing stopped.")};
+
+// ---------- other inputs ----------
+$("file").onchange=e=>{addFiles(e.target.files);e.target.value=""};
+document.addEventListener("paste",e=>{
+  const fs=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith("image/")).map(i=>i.getAsFile());
+  if(fs.length)addFiles(fs);
+});
+const drop=$("drop");
+["dragenter","dragover"].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.add("over")}));
+["dragleave","drop"].forEach(n=>drop.addEventListener(n,e=>{e.preventDefault();drop.classList.remove("over")}));
+drop.addEventListener("drop",e=>addFiles(e.dataTransfer.files));
+$("make").onclick=make;
+$("clear").onclick=()=>{items=[];render();status("")};
+render();
+</script>
+</body>
+</html>
